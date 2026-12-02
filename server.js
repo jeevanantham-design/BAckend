@@ -22,7 +22,14 @@ function loadLocalEnv(){
 }
 loadLocalEnv();
 
-function sendJson(res,status,payload){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(payload));return true;}
+function setCorsHeaders(res){
+  const origin=process.env.FRONTEND_ORIGIN||'*';
+  res.setHeader('Access-Control-Allow-Origin',origin);
+  res.setHeader('Access-Control-Allow-Methods','GET,POST,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers','Content-Type');
+  res.setHeader('Vary','Origin');
+}
+function sendJson(res,status,payload){setCorsHeaders(res);res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(status===204?'':JSON.stringify(payload));return true;}
 function readBody(req){return new Promise((resolve,reject)=>{let body='';req.on('data',chunk=>{body+=chunk;if(body.length>1_000_000){req.destroy();reject(new Error('Request too large.'))}});req.on('end',()=>resolve(body));req.on('error',reject)})}
 function contentType(file){return {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.svg':'image/svg+xml','.ico':'image/x-icon'}[path.extname(file).toLowerCase()]||'application/octet-stream'}
 function safeFile(requestPath){const decoded=decodeURIComponent(requestPath==='/'?'/index.html':requestPath);const resolved=path.resolve(root,'.'+decoded);return resolved.startsWith(path.resolve(root))?resolved:null}
@@ -52,6 +59,7 @@ async function api(req,res,url){
 }
 async function requestHandler(req,res){
   const url=new URL(req.url,`http://${req.headers.host||'localhost'}`);
+  if(req.method==='OPTIONS')return sendJson(res,204,{});
   if(await api(req,res,url))return;
   if(req.method!=='GET'&&req.method!=='HEAD')return sendJson(res,405,{error:'Method not allowed.'});
   const file=safeFile(url.pathname);if(!file)return sendJson(res,403,{error:'Forbidden.'});
