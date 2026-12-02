@@ -26,6 +26,13 @@ function sendJson(res,status,payload){res.writeHead(status,{'Content-Type':'appl
 function readBody(req){return new Promise((resolve,reject)=>{let body='';req.on('data',chunk=>{body+=chunk;if(body.length>1_000_000){req.destroy();reject(new Error('Request too large.'))}});req.on('end',()=>resolve(body));req.on('error',reject)})}
 function contentType(file){return {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.svg':'image/svg+xml','.ico':'image/x-icon'}[path.extname(file).toLowerCase()]||'application/octet-stream'}
 function safeFile(requestPath){const decoded=decodeURIComponent(requestPath==='/'?'/index.html':requestPath);const resolved=path.resolve(root,'.'+decoded);return resolved.startsWith(path.resolve(root))?resolved:null}
+async function writeToGoogleSheet(contact){
+  const webhook=process.env.GOOGLE_SHEETS_WEBHOOK_URL;
+  if(!webhook)return false;
+  const response=await fetch(webhook,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(contact)});
+  if(!response.ok)throw new Error(`Google Sheets webhook returned ${response.status}`);
+  return true;
+}
 async function api(req,res,url){
   if(req.method==='GET'&&url.pathname==='/api/health')return sendJson(res,200,{ok:true,database:dbName,collection:collectionName,mongodb:!!contacts});
   if(req.method!=='POST'||url.pathname!=='/api/contact')return false;
@@ -36,8 +43,11 @@ async function api(req,res,url){
     if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return sendJson(res,400,{error:'Please enter a valid email address.'});
     if(message.length<10||message.length>5000)return sendJson(res,400,{error:'Please add a little more detail to your message.'});
     if(!contacts)throw new Error('MongoDB is not connected. Check MONGODB_URI and make sure MongoDB is running.');
-    const result=await contacts.insertOne({name,email,project,message,createdAt:new Date(),source:'portfolio-contact'});
-    return sendJson(res,201,{ok:true,id:result.insertedId});
+    const contact={name,email,project,message,createdAt:new Date().toISOString(),source:'portfolio-contact'};
+    const result=await contacts.insertOne(contact);
+    let sheetSynced=false;
+    try{sheetSynced=await writeToGoogleSheet({...contact,mongodbId:String(result.insertedId)})}catch(error){console.error('[google-sheets]',error.message)}
+    return sendJson(res,201,{ok:true,id:result.insertedId,sheetSynced});
   }catch(error){if(error instanceof SyntaxError)return sendJson(res,400,{error:'Please send valid form data.'});console.error('[contact-api]',error.message);return sendJson(res,500,{error:'We could not save your message right now. Please try again or email hello@arimehta.design.'})}
 }
 async function requestHandler(req,res){
