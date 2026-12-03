@@ -69,7 +69,16 @@ ${message}`;
     if(columns.has('created_at'))insertColumns.push('created_at');
     const placeholders=values.map((_,index)=>`$${index+1}`);
     if(columns.has('created_at'))placeholders.push('now()');
-    const result=await pool.query(`insert into public."Contact" (${insertColumns.join(',')}) values (${placeholders.join(',')}) returning id`,values);
+    let result;
+    try{
+      result=await pool.query(`insert into public."Contact" (${insertColumns.join(',')}) values (${placeholders.join(',')}) returning id`,values);
+    }catch(insertError){
+      console.error('[contact-insert-primary]',insertError.code||insertError.message);
+      const legacyMessage=`Company or project type: ${companyOrProjectType}
+
+${message}`;
+      result=await pool.query('insert into public."Contact" ("Name","Email","Message") values ($1,$2,$3) returning id',[name,email,legacyMessage]);
+    }
     return sendJson(res,201,{ok:true,id:result.rows[0]?.id||null});
   }catch(error){
     if(error instanceof SyntaxError)return sendJson(res,400,{error:'Please send valid form data.'});
