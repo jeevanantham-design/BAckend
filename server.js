@@ -58,6 +58,11 @@ async function api(req,res,url){
   }
 }
 
+async function ensureContactColumns(){
+  if(!pool)return;
+  await pool.query('alter table public."Contact" add column if not exists company_or_project_type text, add column if not exists created_at timestamptz not null default now()');
+}
+
 async function requestHandler(req,res){
   const url=new URL(req.url,`http://${req.headers.host||'localhost'}`);
   if(req.method==='OPTIONS')return sendJson(res,204,{});
@@ -67,5 +72,12 @@ async function requestHandler(req,res){
   fs.stat(file,(err,stat)=>{if(err||!stat.isFile())return sendJson(res,404,{error:'Not found.'});setCorsHeaders(res);res.writeHead(200,{'Content-Type':contentType(file)});if(req.method==='HEAD')return res.end();fs.createReadStream(file).pipe(res)})
 }
 
-http.createServer(requestHandler).listen(port,()=>console.log(`Portfolio running at http://localhost:${port}`));
+async function start(){
+  if(pool){
+    try{await ensureContactColumns();console.log('Contact table schema ready.')}
+    catch(error){console.error('[database-schema]',error.message)}
+  }
+  http.createServer(requestHandler).listen(port,()=>console.log(`Portfolio running at http://localhost:${port}`));
+}
+start();
 
