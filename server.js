@@ -31,6 +31,24 @@ function readBody(req){return new Promise((resolve,reject)=>{let body='';req.on(
 function contentType(file){return {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.svg':'image/svg+xml','.ico':'image/x-icon'}[path.extname(file).toLowerCase()]||'application/octet-stream'}
 function safeFile(requestPath){const decoded=decodeURIComponent(requestPath==='/'?'/index.html':requestPath);const resolved=path.resolve(root,'.'+decoded);return resolved.startsWith(path.resolve(root))?resolved:null}
 
+async function insertViaSupabaseRest(name,email,companyOrProjectType,message){
+  const baseUrl=(process.env.SUPABASE_URL||'').replace(/\\/rest\\/v1\\/?$/,'').replace(/\\/$/,'');
+  const apiKey=process.env.SUPABASE_PUBLISHABLE_KEY||'';
+  if(!baseUrl||!apiKey)throw new Error('Supabase REST fallback is not configured.');
+  const headers={'apikey':apiKey,'Authorization':`Bearer ${apiKey}`,'Content-Type':'application/json','Prefer':'return=representation'};
+  const fullResponse=await fetch(`${baseUrl}/rest/v1/Contact`,{method:'POST',headers,body:JSON.stringify({Name:name,Email:email,company_or_project_type:companyOrProjectType,Message:message})});
+  if(fullResponse.ok){
+    const rows=await fullResponse.json().catch(()=>[]);
+    return rows[0]?.id||null;
+  }
+  const legacyResponse=await fetch(`${baseUrl}/rest/v1/Contact`,{method:'POST',headers,body:JSON.stringify({Name:name,Email:email,Message:`Company or project type: ${companyOrProjectType}
+
+${message}`})});
+  if(!legacyResponse.ok)throw new Error(`Supabase REST insert failed: ${legacyResponse.status}`);
+  const rows=await legacyResponse.json().catch(()=>[]);
+  return rows[0]?.id||null;
+}
+
 async function api(req,res,url){
   if(req.method==='GET'&&url.pathname==='/api/health'){
     if(!pool)return sendJson(res,503,{ok:false,database:'supabase-postgres',table:'Contact',connected:false});
@@ -77,7 +95,13 @@ ${message}`;
       const legacyMessage=`Company or project type: ${companyOrProjectType}
 
 ${message}`;
-      result=await pool.query('insert into public."Contact" ("Name","Email","Message") values ($1,$2,$3) returning id',[name,email,legacyMessage]);
+      try{
+        result=await pool.query('insert into public."Contact" ("Name","Email","Message") values ($1,$2,$3) returning id',[name,email,legacyMessage]);
+      }catch(legacyError){
+        console.error('[contact-insert-legacy]',legacyError.code||legacyError.message);
+        const id=await insertViaSupabaseRest(name,email,companyOrProjectType,message);
+        return sendJson(res,201,{ok:true,id});
+      }
     }
     return sendJson(res,201,{ok:true,id:result.rows[0]?.id||null});
   }catch(error){
