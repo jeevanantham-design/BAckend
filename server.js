@@ -49,7 +49,16 @@ async function api(req,res,url){
     if(companyOrProjectType.length<2||companyOrProjectType.length>200)return sendJson(res,400,{error:'Please enter your company or project type.'});
     if(message.length<10||message.length>5000)return sendJson(res,400,{error:'Please add a little more detail to your message.'});
     if(!pool)throw new Error('DATABASE_URL is not configured.');
-    const result=await pool.query('insert into public."Contact" ("Name","Email",company_or_project_type,"Message",created_at) values ($1,$2,$3,$4,now()) returning id',[name,email,companyOrProjectType,message]);
+    let result;
+    try{
+      result=await pool.query('insert into public."Contact" ("Name","Email",company_or_project_type,"Message",created_at) values ($1,$2,$3,$4,now()) returning id',[name,email,companyOrProjectType,message]);
+    }catch(insertError){
+      if(insertError.code!=='42703')throw insertError;
+      const legacyMessage=`Company or project type: ${companyOrProjectType}
+
+${message}`;
+      result=await pool.query('insert into public."Contact" ("Name","Email","Message") values ($1,$2,$3) returning id',[name,email,legacyMessage]);
+    }
     return sendJson(res,201,{ok:true,id:result.rows[0]?.id||null});
   }catch(error){
     if(error instanceof SyntaxError)return sendJson(res,400,{error:'Please send valid form data.'});
