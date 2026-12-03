@@ -49,16 +49,27 @@ async function api(req,res,url){
     if(companyOrProjectType.length<2||companyOrProjectType.length>200)return sendJson(res,400,{error:'Please enter your company or project type.'});
     if(message.length<10||message.length>5000)return sendJson(res,400,{error:'Please add a little more detail to your message.'});
     if(!pool)throw new Error('DATABASE_URL is not configured.');
-    let result;
-    try{
-      result=await pool.query('insert into public."Contact" ("Name","Email",company_or_project_type,"Message",created_at) values ($1,$2,$3,$4,now()) returning id',[name,email,companyOrProjectType,message]);
-    }catch(insertError){
-      if(insertError.code!=='42703')throw insertError;
-      const legacyMessage=`Company or project type: ${companyOrProjectType}
+    const columnResult=await pool.query(`
+      select column_name
+      from information_schema.columns
+      where table_schema='public' and table_name='Contact'
+    `);
+    const columns=new Set(columnResult.rows.map(row=>row.column_name));
+    if(!columns.has('Name')||!columns.has('Email')||!columns.has('Message'))throw new Error('Contact table is missing required columns.');
+    const insertColumns=['"Name"','"Email"'];
+    const values=[name,email];
+    if(columns.has('company_or_project_type')){
+      insertColumns.push('company_or_project_type');values.push(companyOrProjectType);
+    }
+    let storedMessage=message;
+    if(!columns.has('company_or_project_type'))storedMessage=`Company or project type: ${companyOrProjectType}
 
 ${message}`;
-      result=await pool.query('insert into public."Contact" ("Name","Email","Message") values ($1,$2,$3) returning id',[name,email,legacyMessage]);
-    }
+    insertColumns.push('"Message"');values.push(storedMessage);
+    if(columns.has('created_at'))insertColumns.push('created_at');
+    const placeholders=values.map((_,index)=>`$${index+1}`);
+    if(columns.has('created_at'))placeholders.push('now()');
+    const result=await pool.query(`insert into public."Contact" (${insertColumns.join(',')}) values (${placeholders.join(',')}) returning id`,values);
     return sendJson(res,201,{ok:true,id:result.rows[0]?.id||null});
   }catch(error){
     if(error instanceof SyntaxError)return sendJson(res,400,{error:'Please send valid form data.'});
