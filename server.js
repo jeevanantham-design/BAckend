@@ -32,7 +32,7 @@ function contentType(file){return {'.html':'text/html; charset=utf-8','.js':'tex
 function safeFile(requestPath){const decoded=decodeURIComponent(requestPath==='/'?'/index.html':requestPath);const resolved=path.resolve(root,'.'+decoded);return resolved.startsWith(path.resolve(root))?resolved:null}
 
 async function insertViaSupabaseRest(name,email,companyOrProjectType,message){
-  const baseUrl=(process.env.SUPABASE_URL||'').replace(/\\/rest\\/v1\\/?$/,'').replace(/\\/$/,'');
+  const baseUrl=(process.env.SUPABASE_URL||'').replace(/\/rest\/v1\/?$/,'').replace(/\/$/,'');
   const apiKey=process.env.SUPABASE_PUBLISHABLE_KEY||'';
   if(!baseUrl||!apiKey)throw new Error('Supabase REST fallback is not configured.');
   const headers={'apikey':apiKey,'Authorization':`Bearer ${apiKey}`,'Content-Type':'application/json','Prefer':'return=representation'};
