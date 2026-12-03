@@ -1,13 +1,10 @@
-const http = require('node:http');
-const fs = require('node:fs');
-const path = require('node:path');
-const { URL } = require('node:url');
+const http=require('node:http');
+const fs=require('node:fs');
+const path=require('node:path');
+const {URL}=require('node:url');
+const {Pool}=require('pg');
 
-const root = __dirname;
-const port = Number(process.env.PORT || 4173);
-let supabaseUrl;
-let supabaseKey;
-
+const root=__dirname;
 function loadLocalEnv(){
   const envPath=path.join(root,'.env');
   if(!fs.existsSync(envPath))return;
@@ -17,8 +14,10 @@ function loadLocalEnv(){
   }
 }
 loadLocalEnv();
-supabaseUrl=process.env.SUPABASE_URL||'';
-supabaseKey=process.env.SUPABASE_PUBLISHABLE_KEY||'';
+
+const port=Number(process.env.PORT||4173);
+const databaseUrl=process.env.DATABASE_URL||'';
+const pool=databaseUrl?new Pool({connectionString:databaseUrl,ssl:{rejectUnauthorized:false},max:5}):null;
 
 function setCorsHeaders(res){
   const origin=process.env.FRONTEND_ORIGIN||'*';
@@ -31,33 +30,42 @@ function sendJson(res,status,payload){setCorsHeaders(res);res.writeHead(status,{
 function readBody(req){return new Promise((resolve,reject)=>{let body='';req.on('data',chunk=>{body+=chunk;if(body.length>1_000_000){req.destroy();reject(new Error('Request too large.'))}});req.on('end',()=>resolve(body));req.on('error',reject)})}
 function contentType(file){return {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.svg':'image/svg+xml','.ico':'image/x-icon'}[path.extname(file).toLowerCase()]||'application/octet-stream'}
 function safeFile(requestPath){const decoded=decodeURIComponent(requestPath==='/'?'/index.html':requestPath);const resolved=path.resolve(root,'.'+decoded);return resolved.startsWith(path.resolve(root))?resolved:null}
+
 async function api(req,res,url){
-  if(req.method==='GET'&&url.pathname==='/api/health')return sendJson(res,200,{ok:true,database:'supabase',table:'contacts',supabase:Boolean(supabaseUrl&&supabaseKey)});
-  if(req.method!=='POST'||url.pathname!=='/api/contact')return false;
+  if(req.method==='GET'&&url.pathname==='/api/health'){
+    if(!pool)return sendJson(res,503,{ok:false,database:'supabase-postgres',table:'Contact',connected:false});
+    try{await pool.query('select 1');return sendJson(res,200,{ok:true,database:'supabase-postgres',table:'Contact',connected:true})}
+    catch(error){console.error('[database-health]',error.message);return sendJson(res,503,{ok:false,database:'supabase-postgres',table:'Contact',connected:false})}
+  }
+  if(req.method!=='POST'||!['/api/contacts','/api/contact'].includes(url.pathname))return false;
   try{
     const data=JSON.parse(await readBody(req));
-    const name=String(data.name||'').trim();const email=String(data.email||'').trim();const project=String(data.project||'').trim();const message=String(data.message||'').trim();
+    const name=String(data.name||'').trim();
+    const email=String(data.email||'').trim();
+    const companyOrProjectType=String(data.company_or_project_type||data.project||'').trim();
+    const message=String(data.message||'').trim();
     if(name.length<2||name.length>120)return sendJson(res,400,{error:'Please enter your name.'});
     if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return sendJson(res,400,{error:'Please enter a valid email address.'});
+    if(companyOrProjectType.length<2||companyOrProjectType.length>200)return sendJson(res,400,{error:'Please enter your company or project type.'});
     if(message.length<10||message.length>5000)return sendJson(res,400,{error:'Please add a little more detail to your message.'});
-    if(!supabaseUrl||!supabaseKey)throw new Error('Supabase is not configured. Check SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY.');
-    const response=await fetch(`${supabaseUrl}/rest/v1/contacts`,{method:'POST',headers:{apikey:supabaseKey,Authorization:`Bearer ${supabaseKey}`,'Content-Type':'application/json',Prefer:'return=representation'},body:JSON.stringify({name,email,project,message})});
-    const result=await response.json().catch(()=>({}));
-    if(!response.ok)throw new Error(result.message||result.error_description||result.error||`Supabase returned ${response.status}`);
-    return sendJson(res,201,{ok:true,id:result[0]?.id||null});
-  }catch(error){if(error instanceof SyntaxError)return sendJson(res,400,{error:'Please send valid form data.'});console.error('[contact-api]',error.message);return sendJson(res,500,{error:'We could not save your message right now. Please try again or email hello@arimehta.design.'})}
+    if(!pool)throw new Error('DATABASE_URL is not configured.');
+    const result=await pool.query('insert into public."Contact" ("Name","Email",company_or_project_type,"Message",created_at) values ($1,$2,$3,$4,now()) returning id',[name,email,companyOrProjectType,message]);
+    return sendJson(res,201,{ok:true,id:result.rows[0]?.id||null});
+  }catch(error){
+    if(error instanceof SyntaxError)return sendJson(res,400,{error:'Please send valid form data.'});
+    console.error('[contact-api]',error.message);
+    return sendJson(res,500,{error:'We could not save your message right now. Please try again or email hello@arimehta.design.'});
+  }
 }
+
 async function requestHandler(req,res){
   const url=new URL(req.url,`http://${req.headers.host||'localhost'}`);
   if(req.method==='OPTIONS')return sendJson(res,204,{});
   if(await api(req,res,url))return;
   if(req.method!=='GET'&&req.method!=='HEAD')return sendJson(res,405,{error:'Method not allowed.'});
   const file=safeFile(url.pathname);if(!file)return sendJson(res,403,{error:'Forbidden.'});
-  fs.stat(file,(err,stat)=>{if(err||!stat.isFile())return sendJson(res,404,{error:'Not found.'});res.writeHead(200,{'Content-Type':contentType(file)});if(req.method==='HEAD')return res.end();fs.createReadStream(file).pipe(res)})
+  fs.stat(file,(err,stat)=>{if(err||!stat.isFile())return sendJson(res,404,{error:'Not found.'});setCorsHeaders(res);res.writeHead(200,{'Content-Type':contentType(file)});if(req.method==='HEAD')return res.end();fs.createReadStream(file).pipe(res)})
 }
-async function start(){
-  console.log(`Supabase configured: ${Boolean(supabaseUrl&&supabaseKey)}`);
-  http.createServer(requestHandler).listen(port,()=>console.log(`Portfolio running at http://localhost:${port}`));
-}
-start();
+
+http.createServer(requestHandler).listen(port,()=>console.log(`Portfolio running at http://localhost:${port}`));
 
