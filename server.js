@@ -39,20 +39,21 @@ async function insertViaSupabaseRest(name,email,companyOrProjectType,message){
   let lastError='unknown';
   for(const table of ['Contact','contacts']){
     const endpoint=`${baseUrl}/rest/v1/${table}`;
-    const fullResponse=await fetch(endpoint,{method:'POST',headers,body:JSON.stringify({Name:name,Email:email,company_or_project_type:companyOrProjectType,Message:message})});
-    if(fullResponse.ok){
-      const rows=await fullResponse.json().catch(()=>[]);
-      return rows[0]?.id||null;
-    }
-    lastError=`${table} full insert ${fullResponse.status}`;
-    const legacyResponse=await fetch(endpoint,{method:'POST',headers,body:JSON.stringify({Name:name,Email:email,Message:`Company or project type: ${companyOrProjectType}
+    const variants=table==='Contact'
+      ? [{Name:name,Email:email,company_or_project_type:companyOrProjectType,Message:message},{Name:name,Email:email,Message:`Company or project type: ${companyOrProjectType}
 
-${message}`})});
-    if(legacyResponse.ok){
-      const rows=await legacyResponse.json().catch(()=>[]);
-      return rows[0]?.id||null;
+${message}`}]
+      : [{name,email,company_or_project_type:companyOrProjectType,message},{name,email,message:`Company or project type: ${companyOrProjectType}
+
+${message}`}];
+    for(const payload of variants){
+      const response=await fetch(endpoint,{method:'POST',headers,body:JSON.stringify(payload)});
+      if(response.ok){
+        const rows=await response.json().catch(()=>[]);
+        return rows[0]?.id||null;
+      }
+      lastError=`${table} insert ${response.status}`;
     }
-    lastError=`${table} legacy insert ${legacyResponse.status}`;
   }
   throw new Error(`Supabase REST insert failed: ${lastError}`);
 }
