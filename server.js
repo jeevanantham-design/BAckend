@@ -33,7 +33,7 @@ function safeFile(requestPath){const decoded=decodeURIComponent(requestPath==='/
 
 async function insertViaSupabaseRest(name,email,companyOrProjectType,message){
   const baseUrl=(process.env.SUPABASE_URL||'').replace(/\/rest\/v1\/?$/,'').replace(/\/$/,'');
-  const apiKey=process.env.SUPABASE_PUBLISHABLE_KEY||'';
+  const apiKey=process.env.SUPABASE_SECRET_KEY||process.env.SUPABASE_PUBLISHABLE_KEY||'';
   if(!baseUrl||!apiKey)throw new Error('Supabase REST fallback is not configured.');
   const headers={'apikey':apiKey,'Authorization':`Bearer ${apiKey}`,'Content-Type':'application/json','Prefer':'return=representation'};
   const fullResponse=await fetch(`${baseUrl}/rest/v1/Contact`,{method:'POST',headers,body:JSON.stringify({Name:name,Email:email,company_or_project_type:companyOrProjectType,Message:message})});
