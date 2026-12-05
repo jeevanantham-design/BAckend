@@ -34,19 +34,27 @@ function safeFile(requestPath){const decoded=decodeURIComponent(requestPath==='/
 async function insertViaSupabaseRest(name,email,companyOrProjectType,message){
   const baseUrl=(process.env.SUPABASE_URL||'').replace(/\/rest\/v1\/?$/,'').replace(/\/$/,'');
   const apiKey=process.env.SUPABASE_SECRET_KEY||process.env.SUPABASE_PUBLISHABLE_KEY||'';
-  if(!baseUrl||!apiKey)throw new Error('Supabase REST fallback is not configured.');
+  if(!baseUrl||!apiKey)throw new Error('Supabase REST is not configured.');
   const headers={'apikey':apiKey,'Authorization':`Bearer ${apiKey}`,'Content-Type':'application/json','Prefer':'return=representation'};
-  const fullResponse=await fetch(`${baseUrl}/rest/v1/Contact`,{method:'POST',headers,body:JSON.stringify({Name:name,Email:email,company_or_project_type:companyOrProjectType,Message:message})});
-  if(fullResponse.ok){
-    const rows=await fullResponse.json().catch(()=>[]);
-    return rows[0]?.id||null;
-  }
-  const legacyResponse=await fetch(`${baseUrl}/rest/v1/Contact`,{method:'POST',headers,body:JSON.stringify({Name:name,Email:email,Message:`Company or project type: ${companyOrProjectType}
+  let lastError='unknown';
+  for(const table of ['Contact','contacts']){
+    const endpoint=`${baseUrl}/rest/v1/${table}`;
+    const fullResponse=await fetch(endpoint,{method:'POST',headers,body:JSON.stringify({Name:name,Email:email,company_or_project_type:companyOrProjectType,Message:message})});
+    if(fullResponse.ok){
+      const rows=await fullResponse.json().catch(()=>[]);
+      return rows[0]?.id||null;
+    }
+    lastError=`${table} full insert ${fullResponse.status}`;
+    const legacyResponse=await fetch(endpoint,{method:'POST',headers,body:JSON.stringify({Name:name,Email:email,Message:`Company or project type: ${companyOrProjectType}
 
 ${message}`})});
-  if(!legacyResponse.ok)throw new Error(`Supabase REST insert failed: ${legacyResponse.status}`);
-  const rows=await legacyResponse.json().catch(()=>[]);
-  return rows[0]?.id||null;
+    if(legacyResponse.ok){
+      const rows=await legacyResponse.json().catch(()=>[]);
+      return rows[0]?.id||null;
+    }
+    lastError=`${table} legacy insert ${legacyResponse.status}`;
+  }
+  throw new Error(`Supabase REST insert failed: ${lastError}`);
 }
 
 async function api(req,res,url){
@@ -66,6 +74,10 @@ async function api(req,res,url){
     if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return sendJson(res,400,{error:'Please enter a valid email address.'});
     if(companyOrProjectType.length<2||companyOrProjectType.length>200)return sendJson(res,400,{error:'Please enter your company or project type.'});
     if(message.length<10||message.length>5000)return sendJson(res,400,{error:'Please add a little more detail to your message.'});
+    if(process.env.SUPABASE_URL&&(process.env.SUPABASE_SECRET_KEY||process.env.SUPABASE_PUBLISHABLE_KEY)){
+      const id=await insertViaSupabaseRest(name,email,companyOrProjectType,message);
+      return sendJson(res,201,{ok:true,id});
+    }
     if(!pool)throw new Error('DATABASE_URL is not configured.');
     const columnResult=await pool.query(`
       select column_name
