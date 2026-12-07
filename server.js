@@ -58,6 +58,19 @@ ${message}`}];
   throw new Error(`Supabase REST insert failed: ${lastError}`);
 }
 
+async function syncToGoogleSheet(name,email,companyOrProjectType,message){
+  const endpoint=(process.env.GOOGLE_SHEETS_WEBHOOK_URL||'').trim();
+  if(!endpoint)return false;
+  try{
+    const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,email,company_or_project_type:companyOrProjectType,message,created_at:new Date().toISOString()})});
+    if(!response.ok)throw new Error(`Google Sheets sync failed: ${response.status}`);
+    return true;
+  }catch(error){
+    console.error('[google-sheets-sync]',error.message);
+    return false;
+  }
+}
+
 async function api(req,res,url){
   if(req.method==='GET'&&url.pathname==='/api/health'){
     if(!pool)return sendJson(res,503,{ok:false,database:'supabase-postgres',table:'Contact',connected:false});
@@ -77,7 +90,8 @@ async function api(req,res,url){
     if(message.length<10||message.length>5000)return sendJson(res,400,{error:'Please add a little more detail to your message.'});
     if(process.env.SUPABASE_URL&&(process.env.SUPABASE_SECRET_KEY||process.env.SUPABASE_PUBLISHABLE_KEY)){
       const id=await insertViaSupabaseRest(name,email,companyOrProjectType,message);
-      return sendJson(res,201,{ok:true,id});
+      const sheetSynced=await syncToGoogleSheet(name,email,companyOrProjectType,message);
+      return sendJson(res,201,{ok:true,id,sheetSynced});
     }
     if(!pool)throw new Error('DATABASE_URL is not configured.');
     const columnResult=await pool.query(`
@@ -113,10 +127,12 @@ ${message}`;
       }catch(legacyError){
         console.error('[contact-insert-legacy]',legacyError.code||legacyError.message);
         const id=await insertViaSupabaseRest(name,email,companyOrProjectType,message);
-        return sendJson(res,201,{ok:true,id});
+        const sheetSynced=await syncToGoogleSheet(name,email,companyOrProjectType,message);
+        return sendJson(res,201,{ok:true,id,sheetSynced});
       }
     }
-    return sendJson(res,201,{ok:true,id:result.rows[0]?.id||null});
+    const sheetSynced=await syncToGoogleSheet(name,email,companyOrProjectType,message);
+    return sendJson(res,201,{ok:true,id:result.rows[0]?.id||null,sheetSynced});
   }catch(error){
     if(error instanceof SyntaxError)return sendJson(res,400,{error:'Please send valid form data.'});
     console.error('[contact-api]',error.message);
