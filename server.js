@@ -62,7 +62,8 @@ async function syncToGoogleSheet(name,email,companyOrProjectType,message){
   const endpoint=(process.env.GOOGLE_SHEETS_WEBHOOK_URL||'').trim();
   if(!endpoint)return false;
   try{
-    const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,email,company_or_project_type:companyOrProjectType,message,created_at:new Date().toISOString()})});
+    const body=new URLSearchParams({name,email,company_or_project_type:companyOrProjectType,message,created_at:new Date().toISOString()});
+    const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},body});
     if(!response.ok)throw new Error(`Google Sheets sync failed: ${response.status}`);
     return true;
   }catch(error){
